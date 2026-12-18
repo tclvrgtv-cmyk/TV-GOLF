@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>TV Loop</title>
+<style>
+  :root { --glass: rgba(20,20,24,.55); --line: rgba(255,255,255,.14); --txt: #fff; --sub: rgba(255,255,255,.62); --acc: #8b7bff; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #000; color: var(--txt); overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; user-select: none; }
+  body.nocursor, body.nocursor * { cursor: none !important; }
+
+  /* Due livelli sovrapposti per la dissolvenza */
+  .layer { position: fixed; inset: 0; opacity: 0; transition: opacity 1.2s ease; background: #000; }
+  .layer.on { opacity: 1; }
+  .layer img, .layer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  body[data-fit="contain"] .layer img, body[data-fit="contain"] .layer video { object-fit: contain; }
+
+  /* Schermo vuoto */
+  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 2.4vh;
+    background: radial-gradient(80% 80% at 30% 20%, #1d1840 0%, #000 60%), #000; text-align: center; }
+  #empty.show { display: flex; }
+  #empty img { width: 16vh; height: 16vh; border-radius: 3.2vh; box-shadow: 0 2vh 6vh rgba(0,0,0,.6); }
+  #empty h1 { font-size: 4.2vh; font-weight: 700; letter-spacing: -.02em; }
+  #empty p { font-size: 2.4vh; color: var(--sub); }
+
+  /* Riquadro con il canale */
+  #badge { position: fixed; left: 3.5vw; bottom: 5vh; display: flex; align-items: center; gap: 1.6vh;
+    padding: 1.2vh 2.6vh 1.2vh 1.2vh; border-radius: 99px; background: var(--glass);
+    -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid var(--line); box-shadow: 0 1.5vh 5vh rgba(0,0,0,.45);
+    opacity: 0; transform: translateY(2vh) scale(.98); transition: opacity .6s ease, transform .7s cubic-bezier(.2,1.3,.3,1);
+    max-width: 60vw; z-index: 5; }
+  #badge.show { opacity: 1; transform: none; }
+  #badge img { width: 6.4vh; height: 6.4vh; border-radius: 99px; object-fit: cover; flex: none; }
+  #badge .t { min-width: 0; }
+  #badge .n { font-size: 2.3vh; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #badge .s { font-size: 1.9vh; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .3vh; }
+  #badge .eq { display: inline-flex; gap: .35vh; align-items: flex-end; height: 1.8vh; margin-right: .9vh; vertical-align: -0.15vh; }
+  #badge .eq i { width: .45vh; background: var(--acc); border-radius: 1vh; animation: eq 1s ease-in-out infinite; }
+  #badge .eq i:nth-child(2) { animation-delay: -.3s; } #badge .eq i:nth-child(3) { animation-delay: -.6s; }
+  #badge.paused .eq i { animation: none; height: 30% !important; }
+  @keyframes eq { 0%,100% { height: 25%; } 50% { height: 100%; } }
+
+  /* Avvio */
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 20;
+    background: rgba(0,0,0,.45); transition: opacity .5s ease; }
+  #start.hide { opacity: 0; pointer-events: none; }
+  #start .card { text-align: center; padding: 5vh 6vh; border-radius: 4vh; background: var(--glass);
+    -webkit-backdrop-filter: blur(30px) saturate(160%); backdrop-filter: blur(30px) saturate(160%); border: 1px solid var(--line); }
+  #start button { margin-top: 3vh; font: inherit; font-size: 3vh; font-weight: 650; color: #fff; border: 0; border-radius: 99px;
+    padding: 2vh 6vh; background: linear-gradient(180deg, #9a8cff, #6c5cf0); box-shadow: 0 1.2vh 4vh rgba(108,92,240,.45);
+    outline: none; transition: transform .25s cubic-bezier(.2,1.4,.3,1); cursor: pointer; }
+  #start button:focus { transform: scale(1.06); box-shadow: 0 0 0 .6vh rgba(255,255,255,.85), 0 1.2vh 4vh rgba(108,92,240,.45); }
+  #start h2 { font-size: 3.4vh; font-weight: 700; }
+  #start p { font-size: 2.1vh; color: var(--sub); margin-top: 1vh; }
+
+  /* Avvisi */
+  #toast { position: fixed; top: 4vh; right: 3vw; padding: 1.2vh 2.4vh; border-radius: 99px; font-size: 1.9vh;
+    background: var(--glass); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border: 1px solid var(--line);
+    opacity: 0; transition: opacity .4s ease; z-index: 30; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body data-fit="cover">
+
+<div class="layer" id="layerA"></div>
+<div class="layer" id="layerB"></div>
+
+<div id="empty">
+  <img id="emptyLogo" alt="">
+  <h1>Nessun contenuto</h1>
+  <p>Aggiungi immagini o video dal pannello admin</p>
+</div>
+
+<div id="badge">
+  <img id="bLogo" alt="">
+  <div class="t">
+    <div class="n"><span class="eq"><i></i><i></i><i></i></span><span id="bName">SomaFM</span></div>
+    <div class="s" id="bSong"></div>
+  </div>
+</div>
+
+<div id="start">
+  <div class="card">
+    <h2>Pronto</h2>
+    <p>Premi OK sul telecomando per avviare la musica</p>
+    <button id="startBtn" autofocus>▶&nbsp; Avvia</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+(function () {
+  "use strict";
+  const C = window.TV_CONFIG;
+  const $ = (id) => document.getElementById(id);
+  const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+
+  // ---------- Stato ----------
+  let settings = { channel: "groovesalad", volume: 70, shuffle: false, show_info: true, playing: true, fit: "cover" };
+  let media = [];          // contenuti attivi, in ordine
+  let order = [];          // indici nell'ordine di riproduzione
+  let pos = -1;            // posizione corrente in "order"
+  let currentId = null;    // id del contenuto a schermo
+  let slideTimer = null, slideToken = 0, failStreak = 0;
+  let front = $("layerA"), back = $("layerB");
+  let started = false;
+
+  // ---------- Utilità ----------
+  function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+  let toastT;
+  function toast(msg, ms) {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastT); if (ms) toastT = setTimeout(() => t.classList.remove("show"), ms);
+  }
+  function hideToast() { $("toast").classList.remove("show"); }
+  function shuffled(arr) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+  // ---------- Dati ----------
+  async function fetchAll() {
+    try {
+      const [s, m] = await Promise.all([
+        sb.from("tv_settings").select("*").eq("id", 1).maybeSingle(),
+        sb.from("tv_media").select("id,url,kind,duration_s,position,active,created_at").eq("active", true)
+          .order("position", { ascending: true }).order("created_at", { ascending: true })
+      ]);
+      if (s.error || m.error) throw (s.error || m.error);
+      store("tvloop_cache", { s: s.data, m: m.data });
+      if (s.data) applySettings(s.data);
+      setMedia(m.data || []);
+    } catch (e) {
+      const c = load("tvloop_cache");
+      if (c && !media.length) { if (c.s) applySettings(c.s); setMedia(c.m || []); }
+      setTimeout(fetchAll, 15000);
+    }
+  }
+  let mediaDeb;
+  async function refreshMedia() {
+    clearTimeout(mediaDeb);
+    mediaDeb = setTimeout(async () => {
+      const m = await sb.from("tv_media").select("id,url,kind,duration_s,position,active,created_at").eq("active", true)
+        .order("position", { ascending: true }).order("created_at", { ascending: true });
+      if (!m.error) setMedia(m.data || []);
+    }, 700);
+  }
+
+  // ---------- Presentazione ----------
+  function buildOrder() {
+    const idxs = media.map((_, i) => i);
+    order = settings.shuffle ? shuffled(idxs) : idxs;
+  }
+  function setMedia(list) {
+    const sameList = JSON.stringify(list.map(x => [x.id, x.url, x.duration_s])) === JSON.stringify(media.map(x => [x.id, x.url, x.duration_s]));
+    if (sameList && media.length) return;
+    media = list; buildOrder();
+    if (!media.length) { showEmpty(true); clearTimeout(slideTimer); clearLayers(); currentId = null; return; }
+    showEmpty(false);
+    const i = media.findIndex(x => x.id === currentId);
+    if (i >= 0) {
+      pos = order.indexOf(i);
+      reschedule(media[i]);          // il contenuto a schermo resta, si aggiornano solo i tempi
+    } else {
+      pos = -1; next(1);
+    }
+  }
+  function showEmpty(on) {
+    $("empty").classList.toggle("show", on);
+    $("emptyLogo").src = window.tvLogo(settings.channel);
+  }
+  function clearLayers() {
+    [front, back].forEach(l => { l.classList.remove("on"); disposeIn(l); });
+  }
+  function disposeIn(layer) {
+    layer.querySelectorAll("video").forEach(v => { try { v.pause(); v.removeAttribute("src"); v.load(); } catch (e) {} });
+    layer.innerHTML = "";
+  }
+
+  function next(step) {
+    clearTimeout(slideTimer);
+    if (!media.length) return;
+    if (pos + step >= order.length && settings.shuffle && order.length > 2) {
+      // nuovo giro casuale, evitando di ripetere subito l'ultimo
+      const last = order[order.length - 1];
+      do { buildOrder(); } while (order[0] === last);
+      pos = -1;
+    }
+    pos = (pos + step + order.length) % order.length;
+    show(media[order[pos]]);
+  }
+
+  function show(item) {
+    const token = ++slideToken;
+    let el;
+    const ready = new Promise((resolve) => {
+      let done = false;
+      const ok = () => { if (!done) { done = true; resolve(true); } };
+      const ko = () => { if (!done) { done = true; resolve(false); } };
+      if (item.kind === "video") {
+        el = document.createElement("video");
+        el.muted = true; el.defaultMuted = true; el.playsInline = true;
+        el.setAttribute("muted", ""); el.setAttribute("playsinline", ""); el.setAttribute("webkit-playsinline", "");
+        el.preload = "auto"; el.autoplay = true;
+        el.loop = media.length === 1;
+        el.addEventListener("canplay", ok, { once: true });
+        el.addEventListener("error", ko, { once: true });
+        el.src = item.url;
+        setTimeout(ko, 20000);
+      } else {
+        el = new Image();
+        el.decoding = "async";
+        el.onload = ok; el.onerror = ko;
+        el.src = item.url;
+        setTimeout(ko, 20000);
+      }
+    });
+
+    ready.then((ok) => {
+      if (token !== slideToken) return;           // nel frattempo è cambiato qualcosa
+      if (!ok) {
+        failStreak++;
+        // se nessun contenuto si carica (es. internet assente) aspetta prima di riprovare
+        slideTimer = setTimeout(() => next(1), failStreak >= media.length ? 15000 : 800);
+        return;
+      }
+      failStreak = 0;
+      disposeIn(back);
+      back.appendChild(el);
+      if (el.tagName === "VIDEO") { const p = el.play(); if (p && p.catch) p.catch(() => {}); }
+      // dissolvenza
+      currentId = item.id;
+      requestAnimationFrame(() => {
+        back.classList.add("on"); front.classList.remove("on");
+        const old = front; front = back; back = old;
+        setTimeout(() => { if (token === slideToken) disposeIn(back); }, 1400);
+        reschedule(item);
+      });
+    });
+  }
+
+  // Imposta quanto resta a schermo il contenuto corrente
+  let vidWatch = null;
+  function reschedule(item) {
+    clearTimeout(slideTimer); clearInterval(vidWatch);
+    const el = front.querySelector("video, img");
+    if (!el) return;
+    if (media.length <= 1) {                       // un solo contenuto: resta fisso / video in loop
+      if (el.tagName === "VIDEO") { el.loop = true; el.play().catch(() => {}); }
+      return;
+    }
+    if (el.tagName === "VIDEO") {
+      el.loop = false;
+      const token = slideToken;
+      el.onended = () => { if (token === slideToken) next(1); };
+      // controllo: se il video si blocca, passa al successivo
+      let lastT = -1, still = 0;
+      vidWatch = setInterval(() => {
+        if (token !== slideToken) { clearInterval(vidWatch); return; }
+        if (el.currentTime === lastT) { still += 2; if (still === 6) el.play().catch(() => {}); if (still >= 20) next(1); }
+        else { still = 0; lastT = el.currentTime; }
+      }, 2000);
+    } else {
+      slideTimer = setTimeout(() => next(1), Math.max(2, item.duration_s || 10) * 1000);
+    }
+  }
+
+  // ---------- Musica ----------
+  const audio = new Audio();
+  audio.preload = "none";
+  let curChannel = null, streamIdx = 0, reconnectT = null, attempts = 0;
+
+  function connect() {
+    const urls = window.tvStreams(curChannel);
+    audio.src = urls[streamIdx % urls.length];
+    audio.volume = Math.max(0, Math.min(1, settings.volume / 100));
+    if (settings.playing && started) {
+      const p = audio.play();
+      if (p && p.catch) p.catch((e) => {
+        if (e && e.name === "NotAllowedError") { started = false; $("start").classList.remove("hide"); $("startBtn").focus(); }
+        else scheduleReconnect();
+      });
+    }
+  }
+  function playChannel(id, force) {
+    if (id === curChannel && !force) return;
+    curChannel = id; streamIdx = 0; attempts = 0;
+    connect(); updateBadge(); songTick(true);
+  }
+  function scheduleReconnect() {
+    if (!settings.playing || !started || reconnectT) return;
+    attempts++;
+    if (attempts > 1) toast("Riconnessione musica…");
+    reconnectT = setTimeout(() => { reconnectT = null; streamIdx++; connect(); }, Math.min(1500 * attempts, 15000));
+  }
+  audio.addEventListener("playing", () => { attempts = 0; hideToast(); $("badge").classList.remove("paused"); });
+  audio.addEventListener("pause", () => $("badge").classList.add("paused"));
+  ["error", "ended"].forEach(ev => audio.addEventListener(ev, scheduleReconnect));
+
+  // Controllo continuo: se l'audio si ferma da solo, riparte
+  let lastAT = 0, stuck = 0;
+  setInterval(() => {
+    if (!started || !settings.playing) { stuck = 0; return; }
+    if (audio.paused && !reconnectT) { audio.play().catch(() => scheduleReconnect()); return; }
+    if (audio.currentTime === lastAT) { stuck += 5; if (stuck >= 20) { stuck = 0; scheduleReconnect(); } }
+    else { stuck = 0; lastAT = audio.currentTime; }
+  }, 5000);
+
+  // Titolo del brano (se SomaFM lo consente; altrimenti resta solo il nome del canale)
+  let songFails = 0, songT = null;
+  async function songTick(now) {
+    clearTimeout(songT);
+    if (songFails < 4) {
+      try {
+        const r = await fetch("https://somafm.com/songs/" + curChannel + ".json", { cache: "no-store" });
+        const j = await r.json();
+        const s = j && j.songs && j.songs[0];
+        $("bSong").textContent = s ? (s.artist ? s.artist + " — " : "") + (s.title || "") : $("bSong").textContent;
+        songFails = 0;
+      } catch (e) { songFails++; }
+    }
+    songT = setTimeout(songTick, 30000);
+  }
+
+  // ---------- Riquadro canale ----------
+  let badgeT = null;
+  function updateBadge() {
+    const ch = window.tvChannel(settings.channel);
+    $("bLogo").src = window.tvLogo(ch.id);
+    $("bName").textContent = ch.name;
+    $("bSong").textContent = ch.desc;
+    $("emptyLogo").src = window.tvLogo(ch.id);
+    flashBadge();
+  }
+  function flashBadge() {
+    const b = $("badge");
+    clearTimeout(badgeT);
+    b.classList.add("show");
+    if (!settings.show_info) badgeT = setTimeout(() => b.classList.remove("show"), 7000);
+  }
+
+  // ---------- Impostazioni ----------
+  function applySettings(s) {
+    const prev = settings;
+    settings = Object.assign({}, settings, s);
+    document.body.dataset.fit = settings.fit === "contain" ? "contain" : "cover";
+    audio.volume = Math.max(0, Math.min(1, settings.volume / 100));
+    $("badge").classList.toggle("show", !!settings.show_info);
+    if (prev.channel !== settings.channel || curChannel === null) {
+      if (started && settings.playing) playChannel(settings.channel, true);
+      else { curChannel = settings.channel; updateBadge(); }
+    }
+    if (started) {
+      if (settings.playing && audio.paused) { if (!audio.src) connect(); else audio.play().catch(() => scheduleReconnect()); }
+      if (!settings.playing && !audio.paused) audio.pause();
+    }
+    if (prev.shuffle !== settings.shuffle && media.length) { buildOrder(); const i = media.findIndex(x => x.id === currentId); pos = order.indexOf(i); }
+  }
+
+  // ---------- Avvio ----------
+  async function begin() {
+    if (started) return;
+    started = true;
+    $("start").classList.add("hide");
+    try { const d = document.documentElement; (d.requestFullscreen || d.webkitRequestFullscreen || function(){}).call(d); } catch (e) {}
+    keepAwake();
+    if (settings.playing && (audio.paused || curChannel !== settings.channel)) playChannel(settings.channel, true);
+    else { curChannel = settings.channel; updateBadge(); songTick(true); }
+  }
+  $("startBtn").addEventListener("click", begin);
+
+  // Tenere lo schermo acceso
+  let wakeLock = null;
+  async function keepAwake() {
+    try { if ("wakeLock" in navigator) { wakeLock = await navigator.wakeLock.request("screen"); } } catch (e) {}
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && started) keepAwake(); });
+
+  // Telecomando: OK = avvia / mostra canale, frecce = contenuto precedente / successivo
+  document.addEventListener("keydown", (e) => {
+    const k = e.key;
+    if (!started) { if (k === "Enter" || k === " " || k === "MediaPlayPause") { e.preventDefault(); begin(); } return; }
+    if (k === "ArrowRight") { e.preventDefault(); next(1); }
+    else if (k === "ArrowLeft") { e.preventDefault(); next(-1); }
+    else if (k === "Enter" || k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); flashBadge(); }
+  });
+
+  // Nasconde il puntatore quando non si muove
+  let curT;
+  document.addEventListener("mousemove", () => { document.body.classList.remove("nocursor"); clearTimeout(curT); curT = setTimeout(() => document.body.classList.add("nocursor"), 3000); });
+  curT = setTimeout(() => document.body.classList.add("nocursor"), 3000);
+
+  // Aggiornamenti in tempo reale dal pannello
+  function subscribe() {
+    sb.channel("tv-loop")
+      .on("postgres_changes", { event: "*", schema: "public", table: "tv_media" }, refreshMedia)
+      .on("postgres_changes", { event: "*", schema: "public", table: "tv_settings" }, (p) => { if (p.new && p.new.id === 1) applySettings(p.new); })
+      .subscribe();
+    // fa sapere al pannello che la TV è accesa
+    const pres = sb.channel("tv-presence", { config: { presence: { key: "tv-" + Math.random().toString(36).slice(2, 8) } } });
+    pres.subscribe((st) => { if (st === "SUBSCRIBED") pres.track({ since: Date.now(), playing: started && !audio.paused }); });
+    setInterval(() => { try { pres.track({ since: Date.now(), playing: started && !audio.paused }); } catch (e) {} }, 60000);
+  }
+  setInterval(fetchAll, 120000);   // controllo di riserva ogni 2 minuti
+
+  // Se il browser permette già l'audio, parte da solo
+  fetchAll().then(() => {
+    subscribe();
+    if (!settings.playing) return;
+    curChannel = settings.channel;
+    audio.src = window.tvStreams(curChannel)[0];
+    audio.volume = settings.volume / 100;
+    const p = audio.play();
+    if (p && p.then) p.then(() => { begin(); }).catch(() => { audio.pause(); $("startBtn").focus(); });
+  });
+  setTimeout(() => $("startBtn").focus(), 300);
+})();
+</script>
+</body>
+</html>
